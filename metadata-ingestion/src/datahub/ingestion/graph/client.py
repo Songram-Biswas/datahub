@@ -231,7 +231,7 @@ class _NumericResultField(NamedTuple):
     value: Optional[Union[float, int]]
 
 
-class PlatformInstanceSnapshotConflict(TypedDict, total=False):
+class PlatformInstanceClaimConflict(TypedDict, total=False):
     pipeline: str
     # The instance this pipeline uses; None for no instance.
     instance: Optional[str]
@@ -249,8 +249,9 @@ class PlatformInstanceSnapshotEntry(TypedDict, total=False):
     state: str
     normalizerVersion: Optional[int]
     # Present only when recipes disagree on this claim's instance and it still
-    # resolves, because it resolved before they disagreed.
-    conflicts: List[PlatformInstanceSnapshotConflict]
+    # resolves, because it resolved before they disagreed: who uses what, worded by the
+    # server for the consumer's report.
+    dispute: str
 
 
 class PlatformInstanceSnapshotConflicted(TypedDict, total=False):
@@ -258,9 +259,8 @@ class PlatformInstanceSnapshotConflicted(TypedDict, total=False):
 
     platform: str
     key: str
-    instance: Optional[str]
-    claimedBy: List[str]
-    conflicts: List[PlatformInstanceSnapshotConflict]
+    # Who uses which instance, worded by the server for the consumer's report.
+    dispute: str
 
 
 class PlatformInstanceSnapshot(TypedDict, total=False):
@@ -290,10 +290,12 @@ class PlatformInstanceListedClaim(TypedDict, total=False):
     # RESOLVES, RESOLVES_DISPUTED, CONFLICTED or WITHDRAWN.
     resolution: str
     claimedBy: List[str]
-    conflicts: List[PlatformInstanceSnapshotConflict]
-    # Fingerprints of the server the claim names.
+    conflicts: List[PlatformInstanceClaimConflict]
+    # Fingerprints of the server the recipes holding the claim read.
     server: List[str]
-    normalizerVersion: Optional[int]
+    normalizerVersion: int
+    # The day (epoch millis) each pipeline on the claim last reported it.
+    lastReported: Dict[str, int]
     # Soft-deleted: the registry does not serve it.
     removed: bool
 
@@ -324,6 +326,15 @@ class PlatformInstanceClaimOutcome(TypedDict, total=False):
     # REJECTED or WITHDRAW; None when the claim was refused before planning.
     transition: Optional[str]
     notices: List[PlatformInstanceClaimNotice]
+
+
+class PlatformInstanceClaimChange(TypedDict):
+    """The answer to an operator's write."""
+
+    outcome: PlatformInstanceClaimOutcome
+    # The claim as the listing shows it after the write; None when there is none, or
+    # when this token may not read it.
+    claim: Optional[PlatformInstanceListedClaim]
 
 
 class PlatformInstanceClaimRelease(TypedDict, total=False):
@@ -2295,7 +2306,7 @@ class DataHubGraph(DatahubRestEmitter, OpenApiAPI, EntityVersioningAPI):
 
     def claim_platform_instance_manually(
         self, claim: "ConnectionClaim"
-    ) -> Optional[PlatformInstanceClaimOutcome]:
+    ) -> Optional[PlatformInstanceClaimChange]:
         """Pins a connection to an instance by hand; a manual claim outranks every
         connector's. Needs the Manage Metadata Ingestion privilege. Returns None when
         the server predates the endpoint."""
@@ -2303,7 +2314,7 @@ class DataHubGraph(DatahubRestEmitter, OpenApiAPI, EntityVersioningAPI):
 
     def unclaim_platform_instance(
         self, connection_urn: str
-    ) -> Optional[PlatformInstanceClaimOutcome]:
+    ) -> Optional[PlatformInstanceClaimChange]:
         """Hands a manual claim back to the recipes that ingest the connection, or
         withdraws it when none does. Returns None when the server predates the
         endpoint."""
@@ -2344,18 +2355,23 @@ class DataHubGraph(DatahubRestEmitter, OpenApiAPI, EntityVersioningAPI):
         self,
         pipeline: Optional[str] = None,
         platforms: Optional[Sequence[str]] = None,
+        connection: Optional[str] = None,
         include_removed: bool = False,
     ) -> Optional[PlatformInstanceClaimListing]:
         """The platform instance claims this token may read, each with what consumers do
         with it. ``pipeline`` keeps the claims that list it, holding or disagreeing;
-        ``include_removed`` adds soft-deleted claims. Returns None when the server
-        predates the registry."""
+        ``connection`` keeps the one with that URN, read as stored now rather than from
+        the server's cache; ``include_removed`` adds soft-deleted claims and needs the
+        Manage Metadata Ingestion privilege. Returns None when the server predates the
+        registry."""
         url = f"{self._gms_server}/openapi/v3/platform-instances/claims"
         params: Dict[str, str] = {}
         if pipeline is not None:
             params["pipeline"] = pipeline
         if platforms:
             params["platforms"] = ",".join(platforms)
+        if connection is not None:
+            params["connection"] = connection
         if include_removed:
             params["includeRemoved"] = "true"
         response = self._session.get(url, params=params)
