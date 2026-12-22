@@ -231,10 +231,21 @@ class _NumericResultField(NamedTuple):
     value: Optional[Union[float, int]]
 
 
-class PlatformInstanceClaimConflict(TypedDict, total=False):
+class PlatformInstanceClaimParticipant(TypedDict):
+    """One pipeline on a claim, with what its last run reported."""
+
     pipeline: str
-    # The instance this pipeline uses; None for no instance.
+    # The instance and env this pipeline uses; None for none.
     instance: Optional[str]
+    env: Optional[str]
+    # Identities of the server it read; empty when it could not read any.
+    fingerprints: List[str]
+    # The user or token that last reported it.
+    reportedBy: str
+    # The day (epoch millis) it last reported the connection.
+    lastReportedAt: int
+    # Whether it uses the claim's instance; otherwise it disagrees with the claim.
+    holds: bool
 
 
 class PlatformInstanceSnapshotEntry(TypedDict, total=False):
@@ -289,13 +300,9 @@ class PlatformInstanceListedClaim(TypedDict, total=False):
     origin: str
     # RESOLVES, RESOLVES_DISPUTED, CONFLICTED or WITHDRAWN.
     resolution: str
-    claimedBy: List[str]
-    conflicts: List[PlatformInstanceClaimConflict]
-    # Fingerprints of the server the recipes holding the claim read.
-    server: List[str]
+    # Every pipeline that reaches the connection.
+    participants: List[PlatformInstanceClaimParticipant]
     normalizerVersion: int
-    # The day (epoch millis) each pipeline on the claim last reported it.
-    lastReported: Dict[str, int]
     # Soft-deleted: the registry does not serve it.
     removed: bool
 
