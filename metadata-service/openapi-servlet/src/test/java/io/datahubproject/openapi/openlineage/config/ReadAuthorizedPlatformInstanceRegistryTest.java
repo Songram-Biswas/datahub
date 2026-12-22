@@ -104,7 +104,6 @@ public class ReadAuthorizedPlatformInstanceRegistryTest {
                     .platform("postgres")
                     .instance("pg_core")
                     .env("PROD")
-                    .claimedBy(List.of())
                     .aliasOf(target)
                     .build()));
     PlatformInstanceRegistry registry = new CachedPlatformInstanceRegistry(cache);
